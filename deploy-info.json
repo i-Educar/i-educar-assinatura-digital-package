@@ -1,0 +1,9 @@
+{
+  "package": "i-educar-assinatura-digital-package",
+  "composer": "buriti/i-educar-assinatura-digital-package",
+  "version": "0.1.11",
+  "sha": "pending",
+  "full_sha": "pending",
+  "deployed_at": "2026-11-28T16:13:31Z",
+  "source": "github-actions"
+}
