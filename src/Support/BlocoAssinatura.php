@@ -144,7 +144,16 @@ final class BlocoAssinatura
         foreach ($assinaturas as $a) {
             $row = $a;
             $nome = trim((string) ($row['nome'] ?? $row['displayName'] ?? ''));
-            if ($nome !== '') {
+            if ($nome === '') {
+                $out[] = $row;
+                continue;
+            }
+            // Não sobrescreve URL individual (portal ou LS da etapa).
+            if (empty($row['url_validacao_libresign'])) {
+                $row['url_validacao_libresign'] = $urlLibreSign;
+            }
+            $atual = trim((string) ($row['url_validacao'] ?? ''));
+            if ($atual === '') {
                 $row['url_validacao'] = $urlLibreSign;
             }
             $out[] = $row;
