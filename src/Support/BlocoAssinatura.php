@@ -81,7 +81,7 @@ final class BlocoAssinatura
 
         $autenticidade = '';
         if ($codigo !== '' || $url !== '') {
-            $label = 'Conferir';
+            $label = 'Conferir autenticidade';
             $detalhe = $codigo !== '' ? ' · '.$codigo : '';
             if ($url !== '') {
                 $autenticidade = '<a class="ls-auth" href="'.$e($url).'" style="display:inline-block;margin-top:4px;font-size:.65rem;color:'.$e($cor).';text-decoration:none;border-bottom:1px dotted '.$e($cor).';word-break:break-all;">'
