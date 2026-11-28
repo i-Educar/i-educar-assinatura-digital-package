@@ -4,7 +4,7 @@
 @section('icone-tela', 'fa-check-square-o')
 @section('titulo-tela', 'Já assinei')
 @section('lead')
-    Documentos em que você já assinou. Use os filtros para ver o que ainda está em andamento ou o que já ficou pronto. A lista é paginada para não ocupar a tela inteira.
+    Documentos em que você já assinou. Use os filtros para ver o que ainda está em andamento ou o que já ficou pronto.
 @endsection
 @section('acoes-topo')
     <a class="botao claro icone" href="{{ url('/painel') }}" title="Painel" aria-label="Painel"><i aria-hidden="true" class="fa fa-th-large"></i></a>
@@ -28,34 +28,33 @@
     };
 @endphp
 
-<div class="numeros" style="margin-bottom:14px">
-    <a href="{{ $urlFiltro('prontos') }}"
-       class="assinados-kpi{{ $filtro === 'prontos' ? ' is-ativo' : '' }}"
-       style="--tom: var(--ok, #17663f); text-decoration:none; color:inherit">
-        <article>
-            <span class="kpi-ico"><i class="fa fa-check-circle"></i></span>
-            <span>Prontos</span>
-            <strong>{{ (int) ($totais['prontos'] ?? 0) }}</strong>
-        </article>
-    </a>
-    <a href="{{ $urlFiltro('andamento') }}"
-       class="assinados-kpi{{ $filtro === 'andamento' ? ' is-ativo' : '' }}"
-       style="--tom: var(--ambar, #b7791f); text-decoration:none; color:inherit">
-        <article>
-            <span class="kpi-ico"><i class="fa fa-clock-o"></i></span>
-            <span>Já assinei — em andamento</span>
-            <strong>{{ (int) ($totais['andamento'] ?? 0) }}</strong>
-        </article>
-    </a>
-    <a href="{{ $urlFiltro('todos') }}"
-       class="assinados-kpi{{ $filtro === 'todos' ? ' is-ativo' : '' }}"
-       style="--tom: var(--cor-tela, #1a5f7a); text-decoration:none; color:inherit">
-        <article>
-            <span class="kpi-ico"><i class="fa fa-list"></i></span>
-            <span>Todos</span>
-            <strong>{{ (int) ($totais['todos'] ?? 0) }}</strong>
-        </article>
-    </a>
+<div class="ls-filtros" role="toolbar" aria-label="Filtros de documentos assinados">
+    <div class="ls-filtros__grupo ls-filtros__grupo--estado" aria-label="Situação">
+        <span class="ls-filtros__legenda">Situação</span>
+        <div class="ls-filtros__chips">
+            <a href="{{ $urlFiltro('andamento') }}"
+               class="ls-chip ls-chip--estado ls-chip--andamento{{ $filtro === 'andamento' ? ' is-ativo' : '' }}"
+               title="Já assinei — ainda em andamento">
+                <i class="fa fa-clock-o" aria-hidden="true"></i>
+                Em andamento
+                <span class="ls-chip__count">{{ (int) ($totais['andamento'] ?? 0) }}</span>
+            </a>
+            <a href="{{ $urlFiltro('prontos') }}"
+               class="ls-chip ls-chip--estado{{ $filtro === 'prontos' ? ' is-ativo' : '' }}"
+               title="Documentos prontos">
+                <i class="fa fa-check-circle" aria-hidden="true"></i>
+                Prontos
+                <span class="ls-chip__count">{{ (int) ($totais['prontos'] ?? 0) }}</span>
+            </a>
+            <a href="{{ $urlFiltro('todos') }}"
+               class="ls-chip ls-chip--estado{{ $filtro === 'todos' ? ' is-ativo' : '' }}"
+               title="Todos os documentos que você já assinou">
+                <i class="fa fa-th-large" aria-hidden="true"></i>
+                Todos
+                <span class="ls-chip__count">{{ (int) ($totais['todos'] ?? 0) }}</span>
+            </a>
+        </div>
+    </div>
 </div>
 
 <div class="bloco">
@@ -73,7 +72,7 @@
         </span>
     </h2>
     <p class="texto-suave" style="margin:0 0 12px">
-        Exibindo até {{ $porPagina }} por página. Clique nos cards acima para filtrar.
+        Exibindo até {{ $porPagina }} por página.
     </p>
     <table class="lista">
         <thead>
@@ -140,7 +139,7 @@
             <tr>
                 <td colspan="6" class="texto-suave">
                     @if($filtro === 'andamento')
-                        Nenhum documento em andamento. Você pode ver os prontos ou todos nos cards acima.
+                        Nenhum documento em andamento. Veja Prontos ou Todos nos filtros acima.
                     @elseif($filtro === 'prontos')
                         Nenhum documento pronto ainda.
                     @else
@@ -167,22 +166,3 @@
 
 @include('assinatura::partials.modal-pdf')
 @endsection
-
-@push('estilos')
-<style>
-    .numeros { align-items: stretch; }
-    .assinados-kpi { display: block; border-radius: 14px; }
-    .assinados-kpi article {
-        height: 100%;
-        transition: box-shadow .15s ease, border-color .15s ease;
-        cursor: pointer;
-    }
-    .assinados-kpi.is-ativo article {
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--tom) 55%, transparent);
-        border-color: color-mix(in srgb, var(--tom) 55%, var(--linha, #d0d7de));
-    }
-    .assinados-kpi:hover article {
-        border-color: color-mix(in srgb, var(--tom) 45%, var(--linha, #d0d7de));
-    }
-</style>
-@endpush

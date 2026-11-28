@@ -23,6 +23,13 @@ return [
     'libresign' => [
         'base_url' => rtrim((string) env('LIBRESIGN_BASE_URL', 'http://localhost:8088'), '/'),
         'public_url' => (string) env('LIBRESIGN_PUBLIC_URL', ''),
+        /*
+        | Perfil de API: auto | moderno | legado_v10
+        | - moderno: cloud / LibreSign recente (signers + identifyMethods)
+        | - legado_v10: container Docker LibreSign 10.x (users + identify)
+        | - auto: heurística pela URL + fallback de payload
+        */
+        'api_perfil' => (string) env('LIBRESIGN_API_PERFIL', 'auto'),
         'user' => (string) env('LIBRESIGN_USER', 'ieducar'),
         'password' => (string) env('LIBRESIGN_PASSWORD', 'Ieducar-Dev!'),
         'verify_ssl' => filter_var(env('LIBRESIGN_VERIFY_SSL', false), FILTER_VALIDATE_BOOL),

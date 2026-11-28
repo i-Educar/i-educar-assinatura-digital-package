@@ -7,6 +7,26 @@ Referências:
 - [NCDD](https://github.com/LibreCodeCoop/nextcloud-docker-development)
 - Compose local: `docker/libresign/`
 
+## Perfis de API (container × cloud)
+
+As mudanças recentes no módulo (payload `signers`/`users`, rodapé policy vs `config:app:set`, trilha multi-arquivo) existem porque **as instâncias não falam a mesma API**:
+
+| Perfil | Quando usar | Payload `request-signature` | Rodapé via API |
+| --- | --- | --- | --- |
+| `legado_v10` | Docker local / LibreSign 10.x | `users` + `identify` | `config:app:set` |
+| `moderno` | Cloud / LibreSign recente | `signers` + `identifyMethods` | Policy API (SaaS: preferir painel) |
+| `auto` | Default | Tenta moderno → cai no legado | Heurística por host |
+
+Configuração:
+
+- UI: **Configurações → Módulos → Assinatura → Versão / perfil da API LibreSign**
+- Env: `LIBRESIGN_API_PERFIL=auto|moderno|legado_v10`
+- Classe: `LibreSignPerfilApi`
+
+Com o perfil certo, o mesmo módulo funciona no container e na produção sem gambiarras manuais.
+
+**Nota:** multi-assinatura com a *mesma* conta Nextcloud ainda exige a trilha (um arquivo LS por etapa) — isso é limite de identidade NC, não de versão da API.
+
 ## Rodapé do PDF (LibreSign)
 
 Por padrão o LibreSign desenha QR grande no rodapé — isso **cobre o conteúdo** e pode gerar página extra.

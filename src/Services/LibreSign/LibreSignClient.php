@@ -10,13 +10,21 @@ use RuntimeException;
 /**
  * Cliente OCS da API LibreSign (Nextcloud).
  *
- * Preferência: formato atual (`signers` + `identifyMethods`, cloud.libresign.coop).
- * Fallback legado: LibreSign 10.x (`users` + `identify`).
+ * O formato do payload e a estratégia de rodapé seguem o perfil configurado
+ * (`assinatura.libresign.api_perfil` → {@see LibreSignPerfilApi}):
+ * - moderno: `signers` + `identifyMethods` (cloud / API atual)
+ * - legado_v10: `users` + `identify` (container LibreSign 10.x)
+ * - auto: tenta moderno e cai no legado se a API recusar
  *
  * @see https://docs.libresign.coop/main/developer_manual/api/guide-api.html
  */
 final class LibreSignClient
 {
+    public function perfilApi(): string
+    {
+        return LibreSignPerfilApi::efetivo($this->base());
+    }
+
     private static bool $rodapeAplicado = false;
 
     public function __construct(
@@ -269,26 +277,43 @@ final class LibreSignClient
             'base64' => base64_encode($pdfBinary),
         ];
 
-        // Cloud/API nova exige `signers`+identifyMethods; `users` sozinho → "Empty signers list".
-        try {
-            $data = $this->post('/request-signature', [
-                'name' => $name,
-                'file' => $file,
-                'signers' => $signersPayload,
-            ]);
-        } catch (RuntimeException $e) {
-            $msg = $e->getMessage();
-            $precisaLegado = str_contains($msg, 'Empty signers')
-                || str_contains($msg, 'identify')
-                || str_contains($msg, 'users');
-            if (! $precisaLegado) {
-                throw $e;
-            }
+        // Payload conforme perfil (container 10.x vs cloud moderna).
+        $perfil = $this->perfilApi();
+        if (LibreSignPerfilApi::soLegado($perfil)) {
             $data = $this->post('/request-signature', [
                 'name' => $name,
                 'file' => $file,
                 'users' => $users,
             ]);
+        } elseif (LibreSignPerfilApi::soModernos($perfil)) {
+            $data = $this->post('/request-signature', [
+                'name' => $name,
+                'file' => $file,
+                'signers' => $signersPayload,
+            ]);
+        } else {
+            // auto: cloud exige signers; 10.x exige users — tenta moderno → legado.
+            try {
+                $data = $this->post('/request-signature', [
+                    'name' => $name,
+                    'file' => $file,
+                    'signers' => $signersPayload,
+                ]);
+            } catch (RuntimeException $e) {
+                $msg = $e->getMessage();
+                $precisaLegado = str_contains($msg, 'Empty signers')
+                    || str_contains($msg, 'identify')
+                    || str_contains($msg, 'users')
+                    || str_contains($msg, 'signers');
+                if (! $precisaLegado) {
+                    throw $e;
+                }
+                $data = $this->post('/request-signature', [
+                    'name' => $name,
+                    'file' => $file,
+                    'users' => $users,
+                ]);
+            }
         }
 
         $inner = is_array($data['data'] ?? null) ? $data['data'] : $data;
@@ -400,14 +425,16 @@ final class LibreSignClient
             return ['ok' => true, 'via' => 'cache', 'mensagem' => 'Rodapé já confirmado (cache).'];
         }
 
-        if (! $this->deveAplicarRodapeViaApi()) {
+        $perfil = $this->perfilApi();
+        $estrategia = LibreSignPerfilApi::estrategiaRodape($perfil, $this->base());
+        if ($estrategia === 'nenhum') {
             self::$rodapeAplicado = true;
             Cache::put($cacheKey, 'ok', now()->addDay());
 
             return [
                 'ok' => true,
                 'via' => 'instancia',
-                'mensagem' => 'Rodapé gerenciado na instância LibreSign (API de config desligada para este host).',
+                'mensagem' => 'Rodapé gerenciado na instância LibreSign (perfil '.$perfil.'; API de config desligada).',
             ];
         }
 
@@ -427,6 +454,7 @@ final class LibreSignClient
         }
         $validateIn = (string) config('assinatura.libresign.footer_validate_in', '');
         $template = $this->templateRodapeSimples();
+        $pausaUs = LibreSignPerfilApi::pausaMs($perfil) * 1000;
 
         $policy = json_encode([
             'enabled' => $enabled,
@@ -443,52 +471,56 @@ final class LibreSignClient
         $erros = [];
         $okParcial = false;
 
-        // Policy API (LibreSign recente) — uma tentativa; 429 aborta o lote.
-        try {
-            $this->putPolicySystem('add_footer', (string) $policy, $asUser, $asPass);
-            $okParcial = true;
-            usleep(350_000);
-        } catch (\Throwable $e) {
-            $erros[] = 'policy: '.$e->getMessage();
-            if ($this->ehRateLimit($e)) {
-                $this->registrarCooldownRodape($cooldownKey);
-
-                return [
-                    'ok' => false,
-                    'via' => 'rate-limit',
-                    'mensagem' => 'LibreSign limitou requisições (HTTP 429). Não reenvie agora — '
-                        .'aguarde o delay do Nextcloud ou configure o rodapé no painel/occ. '.$e->getMessage(),
-                ];
-            }
-        }
-
-        // App configs (LibreSign 10.x / estáveis) — com pausa e abort em 429.
-        $configs = [
-            'add_footer' => $enabled ? '1' : '0',
-            'write_qrcode_on_footer' => $qrcode ? '1' : '0',
-            'footer_signed_by' => $signedBy,
-            'footer_validate_in' => $validateIn,
-            'footer_template' => $template,
-            'footer_link_to_site' => 'https://libresign.coop',
-        ];
-        foreach ($configs as $key => $value) {
+        // Policy API — perfil moderno / auto.
+        if ($estrategia === 'policy' || $estrategia === 'ambos') {
             try {
-                $this->setAppConfig('libresign', $key, $value, $asUser, $asPass);
+                $this->putPolicySystem('add_footer', (string) $policy, $asUser, $asPass);
                 $okParcial = true;
-                usleep(350_000);
+                usleep($pausaUs);
             } catch (\Throwable $e) {
-                $erros[] = $key.': '.$e->getMessage();
+                $erros[] = 'policy: '.$e->getMessage();
                 if ($this->ehRateLimit($e)) {
                     $this->registrarCooldownRodape($cooldownKey);
 
                     return [
-                        'ok' => $okParcial,
-                        'via' => $okParcial ? 'api-parcial' : 'rate-limit',
-                        'mensagem' => ($okParcial
-                            ? 'Rodapé parcial; parado no HTTP 429. '
-                            : 'LibreSign limitou requisições (HTTP 429). ')
-                            .'Aguarde alguns minutos ou use occ/painel. '.$e->getMessage(),
+                        'ok' => false,
+                        'via' => 'rate-limit',
+                        'mensagem' => 'LibreSign limitou requisições (HTTP 429). Não reenvie agora — '
+                            .'aguarde o delay do Nextcloud ou configure o rodapé no painel/occ. '.$e->getMessage(),
                     ];
+                }
+            }
+        }
+
+        // App configs — perfil legado_v10 / auto.
+        if ($estrategia === 'appconfig' || $estrategia === 'ambos') {
+            $configs = [
+                'add_footer' => $enabled ? '1' : '0',
+                'write_qrcode_on_footer' => $qrcode ? '1' : '0',
+                'footer_signed_by' => $signedBy,
+                'footer_validate_in' => $validateIn,
+                'footer_template' => $template,
+                'footer_link_to_site' => 'https://libresign.coop',
+            ];
+            foreach ($configs as $key => $value) {
+                try {
+                    $this->setAppConfig('libresign', $key, $value, $asUser, $asPass);
+                    $okParcial = true;
+                    usleep($pausaUs);
+                } catch (\Throwable $e) {
+                    $erros[] = $key.': '.$e->getMessage();
+                    if ($this->ehRateLimit($e)) {
+                        $this->registrarCooldownRodape($cooldownKey);
+
+                        return [
+                            'ok' => $okParcial,
+                            'via' => $okParcial ? 'api-parcial' : 'rate-limit',
+                            'mensagem' => ($okParcial
+                                ? 'Rodapé parcial; parado no HTTP 429. '
+                                : 'LibreSign limitou requisições (HTTP 429). ')
+                                .'Aguarde alguns minutos ou use occ/painel. '.$e->getMessage(),
+                        ];
+                    }
                 }
             }
         }
@@ -517,36 +549,11 @@ final class LibreSignClient
     }
 
     /**
-     * Hosts locais (Docker) empurram config; cloud/SaaS não (evita 429).
+     * Se o perfil/host permite empurrar rodapé via API.
      */
     public function deveAplicarRodapeViaApi(): bool
     {
-        $raw = config('assinatura.libresign.footer_via_api');
-        if ($raw === false || $raw === 0 || $raw === '0' || $raw === 'false') {
-            return false;
-        }
-        if ($raw === true || $raw === 1 || $raw === '1' || $raw === 'true') {
-            return true;
-        }
-
-        $host = strtolower((string) (parse_url($this->base(), PHP_URL_HOST) ?: ''));
-        if ($host === '') {
-            return false;
-        }
-
-        $locais = [
-            'localhost',
-            '127.0.0.1',
-            'host.docker.internal',
-            'nextcloud',
-            'ieducar-libresign-nc',
-        ];
-        if (in_array($host, $locais, true) || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
-            return true;
-        }
-
-        // cloud.libresign.coop e demais SaaS: não martelar provisioning_api.
-        return false;
+        return LibreSignPerfilApi::estrategiaRodape($this->perfilApi(), $this->base()) !== 'nenhum';
     }
 
     private function chaveCacheRodape(): string

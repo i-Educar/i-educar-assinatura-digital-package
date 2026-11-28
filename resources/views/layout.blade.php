@@ -79,6 +79,7 @@
         @media (max-width: 860px) { .lateral { display: none; } }
     </style>
     @includeWhen(View::exists('buriti-ui::estilos'), 'buriti-ui::estilos')
+    @include('assinatura::partials.estilos-filtros')
     @stack('estilos')
 </head>
 <body>

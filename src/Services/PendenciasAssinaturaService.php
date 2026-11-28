@@ -515,11 +515,12 @@ final class PendenciasAssinaturaService
         $out = [];
 
         try {
+            // poc_registro do almox não tem updated_at — só created_at.
             $rows = DB::table(\iEducar\Packages\BuritiAlmoxarifadoEscolar\Services\PocRegistro::TABELA)
                 ->where('tipo', \iEducar\Packages\BuritiAlmoxarifadoEscolar\Services\PedidoCarrinho::TIPO)
                 ->orderByDesc('id')
                 ->limit(max(40, min(120, $limit * 2)))
-                ->get(['id', 'payload', 'created_at', 'updated_at']);
+                ->get(['id', 'payload', 'created_at']);
         } catch (Throwable) {
             return [];
         }

@@ -22,12 +22,17 @@
 
 @php $qPendentes = count($itens ?? []); @endphp
 
-<div class="numeros" style="margin-bottom:14px">
-    <article style="--tom: var(--ambar, #b7791f)">
-        <span class="kpi-ico"><i class="fa fa-hourglass-half"></i></span>
-        <span>Aguardando sua assinatura</span>
-        <strong>{{ $qPendentes }}</strong>
-    </article>
+<div class="ls-filtros" role="toolbar" aria-label="Resumo da fila">
+    <div class="ls-filtros__grupo ls-filtros__grupo--estado">
+        <span class="ls-filtros__legenda">Fila</span>
+        <div class="ls-filtros__chips">
+            <span class="ls-chip ls-chip--estado ls-chip--andamento is-ativo" title="Documentos aguardando sua assinatura">
+                <i class="fa fa-hourglass-half" aria-hidden="true"></i>
+                Aguardando
+                <span class="ls-chip__count">{{ $qPendentes }}</span>
+            </span>
+        </div>
+    </div>
 </div>
 
 <div class="bloco">

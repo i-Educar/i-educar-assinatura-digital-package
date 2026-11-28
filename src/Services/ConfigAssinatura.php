@@ -44,6 +44,12 @@ final class ConfigAssinatura
             Config::set($cfg, $v);
         }
 
+        if (array_key_exists('libresign_api_perfil', $valores)) {
+            $perfil = \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignPerfilApi::normalizar(
+                (string) $valores['libresign_api_perfil']
+            );
+            Config::set('assinatura.libresign.api_perfil', $perfil);
+        }
         if (array_key_exists('libresign_verify_ssl', $valores)) {
             Config::set('assinatura.libresign.verify_ssl', (bool) $valores['libresign_verify_ssl']);
         }
@@ -124,6 +130,11 @@ final class ConfigAssinatura
         return [
             'ativo' => (bool) config('assinatura.ativo', true),
             'libresign_base_url' => (string) config('assinatura.libresign.base_url', ''),
+            'libresign_api_perfil' => (string) config('assinatura.libresign.api_perfil', 'auto'),
+            'libresign_api_perfil_efetivo' => \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignPerfilApi::efetivo(),
+            'libresign_api_perfil_rotulo' => \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignPerfilApi::rotulo(
+                \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignPerfilApi::efetivo()
+            ),
             'libresign_user' => (string) config('assinatura.libresign.user', ''),
             'libresign_password_definida' => (string) config('assinatura.libresign.password', '') !== '',
             'libresign_verify_ssl' => (bool) config('assinatura.libresign.verify_ssl', false),

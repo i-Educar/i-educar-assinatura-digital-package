@@ -56,6 +56,19 @@ final class AssinaturaOrquestrador
             throw new RuntimeException('Informe ao menos um signatário (account ou email).');
         }
 
+        // Conta NC repetida no LibreSign vira 1 signatário na validação pública.
+        // Com multi-etapa na mesma conta técnica, gera um arquivo LS por etapa (trilha).
+        if (count($normalizados) > 1 && $this->contasNextcloudColidem($normalizados)) {
+            return $this->solicitarTrilhaArquivosSeparados(
+                $titulo,
+                $pdfBinary,
+                $normalizados,
+                $meta,
+                $fileName,
+                $registrarValidacaoImediata,
+            );
+        }
+
         $cenario = count($normalizados) === 1 ? 'unica' : 'multipla';
         $created = $this->libreSign->requestSignature(
             $titulo,
@@ -64,6 +77,9 @@ final class AssinaturaOrquestrador
                 'account' => $s['account'] ?? null,
                 'email' => $s['email'] ?? null,
                 'displayName' => $s['displayName'] ?? null,
+                'description' => $s['displayName'] ?? null,
+                'cargo' => $s['cargo'] ?? null,
+                'nome' => $s['nome'] ?? null,
             ]), $normalizados),
             $fileName,
         );
@@ -641,5 +657,274 @@ final class AssinaturaOrquestrador
         }
 
         return $out;
+    }
+
+    /**
+     * @param  list<array<string,mixed>>  $signers
+     */
+    private function contasNextcloudColidem(array $signers): bool
+    {
+        $vistos = [];
+        foreach ($signers as $s) {
+            if (! is_array($s)) {
+                continue;
+            }
+            $acc = mb_strtolower(trim((string) ($s['account'] ?? '')));
+            if ($acc === '') {
+                continue;
+            }
+            if (isset($vistos[$acc])) {
+                return true;
+            }
+            $vistos[$acc] = true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Um arquivo LibreSign por etapa (mesma conta técnica) — a validação pública lista a trilha completa.
+     *
+     * @param  list<array<string,mixed>>  $normalizados
+     * @param  array<string,mixed>  $meta
+     * @return array{
+     *   pedido:array<string,mixed>,
+     *   cenario:string,
+     *   assinaturas_visuais:list<array<string,mixed>>,
+     *   codigo_validacao:?string,
+     *   url_validacao:?string
+     * }
+     */
+    private function solicitarTrilhaArquivosSeparados(
+        string $titulo,
+        string $pdfBinary,
+        array $normalizados,
+        array $meta,
+        string $fileName,
+        bool $registrarValidacaoImediata,
+    ): array {
+        $pub = app(ValidacaoPublicaService::class);
+        $trilha = [];
+        $ultimoUuid = '';
+        $ultimoFileId = '';
+        $ultimoStatus = 0;
+
+        foreach ($normalizados as $idx => $s) {
+            $cargo = trim((string) ($s['cargo'] ?? ''));
+            $rotulo = $cargo !== '' ? $cargo : ('Etapa '.($idx + 1));
+            $nomeArquivo = $fileName;
+            if (str_ends_with(mb_strtolower($nomeArquivo), '.pdf')) {
+                $nomeArquivo = preg_replace('/\.pdf$/i', '-'.($idx + 1).'.pdf', $nomeArquivo) ?? $nomeArquivo;
+            }
+
+            $created = $this->libreSign->requestSignature(
+                $titulo.' — '.$rotulo,
+                $pdfBinary,
+                [array_filter([
+                    'account' => $s['account'] ?? null,
+                    'email' => $s['email'] ?? null,
+                    'displayName' => $s['displayName'] ?? null,
+                    'description' => $s['displayName'] ?? null,
+                    'cargo' => $s['cargo'] ?? null,
+                    'nome' => $s['nome'] ?? null,
+                ])],
+                $nomeArquivo,
+            );
+
+            $uuid = trim((string) ($created['uuid'] ?? ''));
+            if ($uuid === '') {
+                throw new RuntimeException('LibreSign não devolveu UUID na trilha multi-assinatura (etapa '.$rotulo.').');
+            }
+
+            $urlLs = $this->libreSign->urlValidacao($uuid);
+            $item = [
+                'cargo' => $rotulo,
+                'uuid' => $uuid,
+                'url' => $urlLs,
+                'file_id' => (string) ($created['id'] ?? ''),
+                'signed' => false,
+            ];
+
+            $assinarAgora = array_key_exists('assinar_imediatamente', $meta)
+                ? (bool) $meta['assinar_imediatamente']
+                : (bool) config('assinatura.assinar_imediatamente', true);
+            if ($assinarAgora
+                && empty($meta['forcar_assinatura_imediata'])
+                && (bool) config('assinatura.fila_usuario', true)
+                && $this->temSignatariosDeOutrosUsuarios([$s], Auth::id())
+            ) {
+                $assinarAgora = false;
+            }
+            if (! empty($meta['forcar_assinatura_imediata'])) {
+                $assinarAgora = true;
+            }
+
+            if ($assinarAgora) {
+                $comSenha = $this->enriquecerSenhas([$s]);
+                if ($this->todosComSenha($comSenha)) {
+                    try {
+                        $this->pedidos->assinarTodos($uuid, $comSenha);
+                        $item['signed'] = true;
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
+                }
+            }
+
+            $trilha[] = $item;
+            $ultimoUuid = $uuid;
+            $ultimoFileId = (string) ($created['id'] ?? '');
+            $ultimoStatus = (int) ($created['status'] ?? 0);
+
+            // Evita rajada 429 no LibreSign SaaS entre etapas.
+            if ($idx < count($normalizados) - 1) {
+                $pausaMs = \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignPerfilApi::pausaMs(
+                    $this->libreSign->perfilApi()
+                );
+                usleep(max(100, $pausaMs) * 1000);
+            }
+        }
+
+        $cenario = 'multipla';
+        $pedidoId = (int) DB::table('assinatura_digital.pedido')->insertGetId([
+            'titulo' => $titulo,
+            'cenario' => $cenario,
+            'status' => 'aguardando',
+            'status_libresign' => $ultimoStatus,
+            'libresign_file_id' => $ultimoFileId,
+            'libresign_uuid' => $ultimoUuid !== '' ? $ultimoUuid : null,
+            'signatarios' => json_encode($normalizados, JSON_UNESCAPED_UNICODE),
+            'meta' => json_encode(array_merge([
+                'somente_libresign' => true,
+                'libresign_trilha' => $trilha,
+                'libresign_trilha_motivo' => 'contas_nextcloud_colidentes',
+            ], $meta), JSON_UNESCAPED_UNICODE),
+            'solicitante_id' => Auth::id(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('assinatura_digital.evento')->insert([
+            'pedido_id' => $pedidoId,
+            'tipo' => 'criado',
+            'mensagem' => 'Pedido multi com trilha LibreSign (um arquivo por etapa; contas NC colidentes).',
+            'payload' => json_encode(['trilha' => $trilha], JSON_UNESCAPED_UNICODE),
+            'created_at' => now(),
+        ]);
+
+        $pedido = $this->pedidos->obter($pedidoId);
+        $codigo = trim((string) ($meta['codigo_validacao_exportacao'] ?? ''));
+        $url = trim((string) ($meta['url_validacao_exportacao'] ?? ''));
+
+        if ($codigo !== '' || $url !== '') {
+            if ($codigo !== '') {
+                $url = $pub->urlPublica($codigo);
+            }
+            DB::table('assinatura_digital.pedido')->where('id', $pedidoId)->update([
+                'codigo_validacao' => $codigo !== '' ? $codigo : null,
+                'url_validacao' => $url !== '' ? $url : null,
+                'updated_at' => now(),
+            ]);
+            $pedido = $this->pedidos->obter($pedidoId);
+        } elseif ($registrarValidacaoImediata) {
+            $reg = $this->validacao->registrar($pedido);
+            if ($reg !== null) {
+                $codigo = $reg['codigo'];
+                $url = $pub->urlPublica($codigo);
+                DB::table('assinatura_digital.pedido')->where('id', $pedidoId)->update([
+                    'codigo_validacao' => $codigo,
+                    'url_validacao' => $url,
+                    'updated_at' => now(),
+                ]);
+                $pedido = $this->pedidos->obter($pedidoId);
+            }
+        }
+
+        $codigo = $codigo !== '' ? $codigo : null;
+        $url = $url !== '' ? $url : null;
+
+        $visuais = [];
+        foreach ($normalizados as $idx => $s) {
+            $itemTrilha = $trilha[$idx] ?? null;
+            $urlLibreSign = is_array($itemTrilha) ? trim((string) ($itemTrilha['url'] ?? '')) : '';
+            $base = [
+                'nome' => (string) ($s['displayName'] ?? $s['nome'] ?? $s['account'] ?? $s['email'] ?? ''),
+                'cargo' => (string) ($s['cargo'] ?? ''),
+                'quando' => null,
+                'account' => $s['account'] ?? null,
+                'email' => $s['email'] ?? null,
+                'login' => $s['login'] ?? null,
+                'user_id' => $s['user_id'] ?? null,
+                'status' => ! empty($itemTrilha['signed'])
+                    ? 'Assinado digitalmente'
+                    : 'Aguardando assinatura digital',
+                'signed' => ! empty($itemTrilha['signed']),
+            ];
+            if (! empty($itemTrilha['signed'])) {
+                $base['quando'] = now()->toDateTimeString();
+            }
+            $codigoSigner = trim((string) ($s['codigo_validacao'] ?? ''));
+            if ($codigoSigner === '') {
+                $regSigner = $this->validacao->registrar([
+                    'id' => $pedidoId,
+                    'titulo' => $titulo.' — '.(string) ($base['cargo'] !== '' ? $base['cargo'] : $base['nome']),
+                    'cenario' => $cenario,
+                    'libresign_uuid' => is_array($itemTrilha) ? ($itemTrilha['uuid'] ?? '') : $ultimoUuid,
+                    'libresign_file_id' => is_array($itemTrilha) ? ($itemTrilha['file_id'] ?? '') : $ultimoFileId,
+                    'signatarios' => [$s],
+                ]);
+                if ($regSigner !== null) {
+                    $codigoSigner = $regSigner['codigo'];
+                }
+            }
+            if ($codigoSigner !== '') {
+                $base['codigo_validacao'] = $codigoSigner;
+            }
+            $portal = $codigoSigner !== '' ? $pub->urlPublica($codigoSigner) : '';
+            if ($portal !== '') {
+                $base['url_validacao'] = $portal;
+                $base['url_validacao_portal'] = $portal;
+            }
+            if ($urlLibreSign !== '') {
+                $base['url_validacao_libresign'] = $urlLibreSign;
+                if ($portal === '') {
+                    $base['url_validacao'] = $urlLibreSign;
+                }
+            }
+            $visuais[] = $base;
+        }
+
+        $this->persistirVisuais($pedidoId, $pedido, $visuais);
+        $pedido = $this->pedidos->obter($pedidoId);
+
+        if (! empty($meta['forcar_assinatura_imediata'])) {
+            $visuais = $this->garantirVisuaisAssinadosLocalmente($visuais, Auth::id());
+            $this->persistirVisuais($pedidoId, $pedido, $visuais);
+            $pedido = $this->pedidos->obter($pedidoId);
+        }
+
+        $todosAssinados = $trilha !== [] && count(array_filter($trilha, static fn ($t) => ! empty($t['signed']))) === count($trilha);
+        if ($todosAssinados) {
+            try {
+                $this->pedidos->sincronizarAposAssinatura($pedidoId, $ultimoUuid);
+                $pedido = $this->pedidos->obter($pedidoId);
+            } catch (Throwable) {
+                DB::table('assinatura_digital.pedido')->where('id', $pedidoId)->update([
+                    'status' => 'assinado',
+                    'status_libresign' => 3,
+                    'assinado_em' => now(),
+                    'updated_at' => now(),
+                ]);
+                $pedido = $this->pedidos->obter($pedidoId);
+            }
+        }
+
+        return [
+            'pedido' => $pedido,
+            'cenario' => $cenario,
+            'assinaturas_visuais' => $visuais,
+            'codigo_validacao' => $codigo ?? ($pedido['codigo_validacao'] ?? null),
+            'url_validacao' => $url ?? ($pedido['url_validacao'] ?? null),
+        ];
     }
 }

@@ -38,8 +38,20 @@
             · senha {{ !empty($cfg['libresign_password_definida']) ? 'definida' : 'não definida' }}
         </p>
         <p class="texto-suave">
+            Perfil API: <strong>{{ $cfg['libresign_api_perfil_efetivo'] ?? ($cfg['libresign_api_perfil'] ?? 'auto') }}</strong>
+            @if(!empty($cfg['libresign_api_perfil_rotulo']))
+                <span>({{ $cfg['libresign_api_perfil_rotulo'] }})</span>
+            @endif
+            · config {{ $cfg['libresign_api_perfil'] ?? 'auto' }}
+        </p>
+        <p class="texto-suave">
             SSL: {{ !empty($cfg['libresign_verify_ssl']) ? 'verificar' : 'não verificar' }}
             · timeout {{ (int) ($cfg['libresign_timeout'] ?? 60) }}s
+        </p>
+        <p class="texto-suave" style="margin-top:.5rem">
+            <i class="fa fa-info-circle"></i>
+            Container Docker → perfil <code>legado_v10</code>; cloud LibreSign → <code>moderno</code>.
+            Ajuste em Configurações → Módulos → Assinatura.
         </p>
     </div>
     <div class="bloco">

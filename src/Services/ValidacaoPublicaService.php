@@ -300,6 +300,7 @@ final class ValidacaoPublicaService
             $metaValidacao['url_libresign'] ?? null,
             str_contains(mb_strtolower($urlPedido), 'libresign') ? $urlPedido : null,
         ]) ?? '');
+        $trilhaLibreSign = $this->montarTrilhaLibreSign($pedido, $meta, $urlLibreSign);
 
         $faltantesTxt = $etapasFaltantes !== [] ? ' Etapas faltantes: '.implode(', ', $etapasFaltantes).'.' : '';
 
@@ -387,10 +388,137 @@ final class ValidacaoPublicaService
                 'trilha_libresign' => true,
                 'libresign_uuid' => $uuid !== '' ? $uuid : null,
                 'url_libresign' => $urlLibreSign !== '' ? $urlLibreSign : null,
+                'libresign_trilha' => $trilhaLibreSign !== [] ? $trilhaLibreSign : null,
             ],
             'assinaturas' => $assinaturas,
             'aviso_lgpd' => $aviso,
         ];
+    }
+
+    /**
+     * Trilha de comprovantes LibreSign (um por etapa quando a conta NC é compartilhada).
+     *
+     * @param  array<string,mixed>  $pedido
+     * @param  array<string,mixed>  $meta
+     * @return list<array{cargo:string,uuid?:string,url:string,signed?:bool}>
+     */
+    private function montarTrilhaLibreSign(array $pedido, array $meta, string $urlFallback): array
+    {
+        $trilha = [];
+        $raw = $meta['libresign_trilha'] ?? null;
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $url = trim((string) ($item['url'] ?? ''));
+                $uuidItem = trim((string) ($item['uuid'] ?? ''));
+                if ($url === '' && $uuidItem !== '') {
+                    $url = (string) ($this->resolverUrlLibreSign($uuidItem) ?? '');
+                }
+                if ($url === '') {
+                    continue;
+                }
+                $trilha[] = [
+                    'cargo' => trim((string) ($item['cargo'] ?? $item['papel'] ?? 'Etapa')),
+                    'uuid' => $uuidItem !== '' ? $uuidItem : null,
+                    'url' => $url,
+                    'signed' => ! empty($item['signed']),
+                ];
+            }
+        }
+
+        if ($trilha === []) {
+            foreach ((array) ($meta['assinaturas_visuais'] ?? []) as $a) {
+                if (! is_array($a)) {
+                    continue;
+                }
+                $url = trim((string) ($a['url_validacao_libresign'] ?? ''));
+                if ($url === '' || ! str_contains(mb_strtolower($url), 'libresign')) {
+                    continue;
+                }
+                $trilha[] = [
+                    'cargo' => trim((string) ($a['cargo'] ?? 'Etapa')),
+                    'url' => $url,
+                    'signed' => ! empty($a['signed'])
+                        || str_contains(mb_strtolower((string) ($a['status'] ?? '')), 'assinado'),
+                ];
+            }
+        }
+
+        // Pedidos irmãos (mesmo código / mesmo pedido_id de origem) — cobre almox legado.
+        if (count($trilha) <= 1) {
+            $codigo = strtoupper(trim((string) ($pedido['codigo_validacao'] ?? '')));
+            $pedidoOrigem = (int) ($meta['pedido_id'] ?? 0);
+            $queryIrmaos = DB::table('assinatura_digital.pedido');
+            if ($codigo !== '' && $pedidoOrigem > 0) {
+                $queryIrmaos->where(static function ($q) use ($codigo, $pedidoOrigem): void {
+                    $q->where('codigo_validacao', $codigo)
+                        ->orWhere('meta', 'ilike', '%"pedido_id":'.$pedidoOrigem.'%');
+                });
+            } elseif ($codigo !== '') {
+                $queryIrmaos->where('codigo_validacao', $codigo);
+            } elseif ($pedidoOrigem > 0) {
+                $queryIrmaos->where('meta', 'ilike', '%"pedido_id":'.$pedidoOrigem.'%');
+            } else {
+                $queryIrmaos = null;
+            }
+            $irmaos = $queryIrmaos === null
+                ? collect()
+                : $queryIrmaos->orderBy('id')->get(['id', 'titulo', 'libresign_uuid', 'meta', 'status']);
+
+            $vistosUrl = [];
+            foreach ($irmaos as $row) {
+                $m = json_decode((string) ($row->meta ?? '{}'), true);
+                if (! is_array($m)) {
+                    $m = [];
+                }
+                $uuidI = trim((string) ($row->libresign_uuid ?? ''));
+                $urlI = (string) ($this->resolverUrlLibreSign($uuidI, [
+                    $m['url_libresign'] ?? null,
+                    $m['url_validacao_libresign'] ?? null,
+                ]) ?? '');
+                if ($urlI === '' || isset($vistosUrl[$urlI])) {
+                    continue;
+                }
+                $vistosUrl[$urlI] = true;
+                $cargo = trim((string) ($m['etapa_rotulo'] ?? $m['etapa'] ?? ''));
+                if ($cargo === '' && preg_match('/—\s*(.+)$/u', (string) ($row->titulo ?? ''), $mm)) {
+                    $cargo = trim($mm[1]);
+                }
+                if ($cargo === '') {
+                    $cargo = 'Etapa';
+                }
+                $trilha[] = [
+                    'cargo' => $cargo,
+                    'uuid' => $uuidI !== '' ? $uuidI : null,
+                    'url' => $urlI,
+                    'signed' => in_array((string) ($row->status ?? ''), ['assinado', 'parcial'], true),
+                ];
+            }
+        }
+
+        if ($trilha === [] && $urlFallback !== '') {
+            $trilha[] = [
+                'cargo' => 'Documento',
+                'url' => $urlFallback,
+                'signed' => true,
+            ];
+        }
+
+        // Dedup por URL preservando ordem.
+        $out = [];
+        $seen = [];
+        foreach ($trilha as $item) {
+            $u = $item['url'] ?? '';
+            if ($u === '' || isset($seen[$u])) {
+                continue;
+            }
+            $seen[$u] = true;
+            $out[] = $item;
+        }
+
+        return $out;
     }
 
     /**
@@ -649,9 +777,11 @@ final class ValidacaoPublicaService
             }
         }
 
-        if ($uuid !== '' && class_exists(LibreSign\LibreSignClient::class)) {
+        if ($uuid !== '') {
             try {
-                $gerada = trim((string) app(LibreSign\LibreSignClient::class)->urlValidacao($uuid));
+                $gerada = trim((string) app(
+                    \iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignClient::class
+                )->urlValidacao($uuid));
                 if ($gerada !== '') {
                     return $gerada;
                 }

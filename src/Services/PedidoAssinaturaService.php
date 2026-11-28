@@ -37,6 +37,9 @@ final class PedidoAssinaturaService
                 'account' => $s['account'] ?? null,
                 'email' => $s['email'] ?? null,
                 'displayName' => $s['displayName'] ?? null,
+                'description' => $s['displayName'] ?? null,
+                'cargo' => $s['cargo'] ?? null,
+                'nome' => $s['nome'] ?? null,
             ]), $signers),
             $cenario === 'multipla' ? 'teste-multipla.pdf' : 'teste-unica.pdf',
         );
@@ -84,14 +87,27 @@ final class PedidoAssinaturaService
                 is_array($file) ? $file : null,
             );
             // Atualiza snapshot local: próximo signatário não refaz find se o anterior ok.
+            // Com e-mail sintético (contas técnicas colidentes) o match por account falha —
+            // marca o primeiro pendente do snapshot.
             if (is_array($file) && ! empty($out[array_key_last($out)]['ok'])) {
                 $acc = mb_strtolower(trim((string) ($signer['account'] ?? '')));
+                $marcado = false;
                 foreach ($file['signers'] ?? [] as $i => $row) {
-                    if (! is_array($row)) {
+                    if (! is_array($row) || ! empty($row['signed'])) {
                         continue;
                     }
                     $lsAcc = $this->accountDoSignerLibreSign($row);
-                    if ($acc !== '' && mb_strtolower($lsAcc) === $acc) {
+                    if ($acc !== '' && $lsAcc !== '' && mb_strtolower($lsAcc) === $acc) {
+                        $file['signers'][$i]['signed'] = true;
+                        $marcado = true;
+                        break;
+                    }
+                }
+                if (! $marcado) {
+                    foreach ($file['signers'] ?? [] as $i => $row) {
+                        if (! is_array($row) || ! empty($row['signed'])) {
+                            continue;
+                        }
                         $file['signers'][$i]['signed'] = true;
                         break;
                     }
@@ -303,6 +319,7 @@ final class PedidoAssinaturaService
                 $signed = $status === 3;
                 if ($lsSigners !== []) {
                     $account = strtolower(trim((string) ($visual['account'] ?? '')));
+                    $casou = false;
                     foreach ($lsSigners as $ls) {
                         if (! is_array($ls)) {
                             continue;
@@ -314,13 +331,15 @@ final class PedidoAssinaturaService
                                 break;
                             }
                         }
-                        if ($account !== '' && $lsAccount === $account) {
+                        if ($account !== '' && $lsAccount !== '' && $lsAccount === $account) {
                             $signed = ! empty($ls['signed']);
+                            $casou = true;
                             break;
                         }
-                        if ($account === '' && isset($lsSigners[$i])) {
-                            $signed = ! empty($lsSigners[$i]['signed']);
-                        }
+                    }
+                    // Multi com identidade e-mail (ou contas colidentes): alinha por índice.
+                    if (! $casou && isset($lsSigners[$i]) && is_array($lsSigners[$i])) {
+                        $signed = ! empty($lsSigners[$i]['signed']);
                     }
                 }
                 $meta['assinaturas_visuais'][$i]['status'] = $signed
