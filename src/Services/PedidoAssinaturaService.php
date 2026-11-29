@@ -371,6 +371,8 @@ final class PedidoAssinaturaService
 
         if ($status === 3) {
             $update['assinado_em'] = now();
+            $meta['status_documento'] = 'Disponível';
+            $update['meta'] = json_encode($meta, JSON_UNESCAPED_UNICODE);
             if (empty($pedidoAtual['codigo_validacao'])) {
                 $reg = $this->validacao->registrar($pedidoAtual);
                 if ($reg !== null) {
@@ -378,6 +380,11 @@ final class PedidoAssinaturaService
                     $update['url_validacao'] = $reg['url'];
                 }
             }
+        } elseif (in_array($status, [1, 2], true)) {
+            $meta['status_documento'] = $status === 2
+                ? 'Em emissão — assinaturas parciais'
+                : 'Em emissão — aguardando assinaturas';
+            $update['meta'] = json_encode($meta, JSON_UNESCAPED_UNICODE);
         }
 
         DB::table('assinatura_digital.pedido')->where('id', $pedidoId)->update($update);

@@ -1,30 +1,38 @@
 @extends('assinatura::layout')
 
+@php
+    $metaLead = is_array($pedido['meta'] ?? null) ? $pedido['meta'] : [];
+    $statusPedido = mb_strtolower(trim((string) ($pedido['status'] ?? '')));
+    $emEmissao = $statusPedido !== 'assinado';
+    $etapaLead = trim((string) ($metaLead['etapa_rotulo'] ?? $metaLead['status_documento'] ?? ''));
+    if ($etapaLead === '' && $emEmissao) {
+        $etapaLead = $statusPedido === 'parcial'
+            ? 'Em emissão — assinaturas parciais'
+            : 'Em emissão — aguardando assinaturas';
+    }
+    if ($etapaLead === '' && ! empty($metaLead['etapa'])) {
+        $et = (string) $metaLead['etapa'];
+        $etapaLead = match ($et) {
+            'separacao' => 'Separação',
+            'aceite' => 'Aceite',
+            'entrega' => 'Entrega',
+            'conferencia' => 'Conferência',
+            default => ucfirst($et),
+        };
+    }
+    $moduloLead = trim((string) ($metaLead['modulo_origem'] ?? ''));
+    if ($moduloLead !== '') {
+        $moduloLead = str_contains(mb_strtolower($moduloLead), 'almox')
+            ? 'Almoxarifado escolar'
+            : str_replace(['-', '_'], ' ', $moduloLead);
+        $moduloLead = mb_convert_case($moduloLead, MB_CASE_TITLE, 'UTF-8');
+    }
+@endphp
+
 @section('titulo', 'Ver documento')
 @section('icone-tela', 'fa-file-pdf-o')
 @section('titulo-tela', $pedido['titulo'] ?? 'Documento')
 @section('lead')
-    @php
-        $metaLead = is_array($pedido['meta'] ?? null) ? $pedido['meta'] : [];
-        $etapaLead = trim((string) ($metaLead['etapa_rotulo'] ?? $metaLead['status_documento'] ?? ''));
-        if ($etapaLead === '' && ! empty($metaLead['etapa'])) {
-            $et = (string) $metaLead['etapa'];
-            $etapaLead = match ($et) {
-                'separacao' => 'Separação',
-                'aceite' => 'Aceite',
-                'entrega' => 'Entrega',
-                'conferencia' => 'Conferência',
-                default => ucfirst($et),
-            };
-        }
-        $moduloLead = trim((string) ($metaLead['modulo_origem'] ?? ''));
-        if ($moduloLead !== '') {
-            $moduloLead = str_contains(mb_strtolower($moduloLead), 'almox')
-                ? 'Almoxarifado escolar'
-                : str_replace(['-', '_'], ' ', $moduloLead);
-            $moduloLead = mb_convert_case($moduloLead, MB_CASE_TITLE, 'UTF-8');
-        }
-    @endphp
     Pedido #{{ $pedido['id'] }}
     @if($moduloLead !== '')
         · {{ $moduloLead }}
@@ -37,8 +45,10 @@
 @endsection
 @section('acoes-topo')
     <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id']) }}" title="Detalhe" aria-label="Detalhe"><i aria-hidden="true" class="fa fa-info-circle"></i></a>
-    <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/pdf') }}" target="_blank" title="Só PDF" aria-label="Só PDF"><i aria-hidden="true" class="fa fa-external-link"></i></a>
-    <a class="botao icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/baixar') }}" title="Baixar" aria-label="Baixar"><i aria-hidden="true" class="fa fa-download"></i></a>
+    <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/pdf') }}" target="_blank" title="Pré-visualizar" aria-label="Pré-visualizar"><i aria-hidden="true" class="fa fa-external-link"></i></a>
+    @if(! $emEmissao)
+        <a class="botao icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/baixar') }}" title="Baixar PDF oficial" aria-label="Baixar"><i aria-hidden="true" class="fa fa-download"></i></a>
+    @endif
 @endsection
 
 @push('estilos')
@@ -91,6 +101,12 @@
 @endpush
 
 @section('conteudo')
+@if($emEmissao)
+    <div class="bloco" style="border-left:4px solid #b45309;background:#fffbeb;margin-bottom:14px">
+        <h2 style="margin-top:0"><i class="fa fa-hourglass-half"></i> Documento em emissão</h2>
+        <p style="margin:0">Esta é só a pré-visualização. O download oficial fica liberado depois que todas as assinaturas forem concluídas.</p>
+    </div>
+@endif
 @if(!empty($erroPdf))
     <p class="flash erro"><i class="fa fa-exclamation-circle"></i> {{ $erroPdf }}</p>
 @endif
@@ -107,7 +123,7 @@
             </div>
         @else
             <div style="padding:28px;color:var(--suave)">
-                Não foi possível embutir o documento. Use <strong>Só PDF</strong> ou <strong>Baixar</strong>.
+                Não foi possível embutir o documento. Use <strong>Pré-visualizar</strong>@if(! $emEmissao) ou <strong>Baixar</strong>@endif.
             </div>
         @endif
     </div>
