@@ -1,23 +1,31 @@
 @extends('assinatura::layout')
 
+@php
+    $metaLead = is_array($pedido['meta'] ?? null) ? $pedido['meta'] : [];
+    $statusPedido = mb_strtolower(trim((string) ($pedido['status'] ?? '')));
+    $emEmissao = $statusPedido !== 'assinado';
+    $etapaLead = trim((string) ($metaLead['etapa_rotulo'] ?? $metaLead['status_documento'] ?? ''));
+    if ($etapaLead === '' && $emEmissao) {
+        $etapaLead = $statusPedido === 'parcial'
+            ? 'Em emissão — assinaturas parciais'
+            : 'Em emissão — aguardando assinaturas';
+    }
+    if ($etapaLead === '' && ! empty($metaLead['etapa'])) {
+        $et = (string) $metaLead['etapa'];
+        $etapaLead = match ($et) {
+            'separacao' => 'Separação',
+            'aceite' => 'Aceite',
+            'entrega' => 'Entrega',
+            'conferencia' => 'Conferência',
+            default => ucfirst($et),
+        };
+    }
+@endphp
+
 @section('titulo', $pedido['titulo'] ?? 'Pedido')
 @section('icone-tela', 'fa-file-text-o')
 @section('titulo-tela', $pedido['titulo'] ?? 'Pedido')
 @section('lead')
-    @php
-        $metaLead = is_array($pedido['meta'] ?? null) ? $pedido['meta'] : [];
-        $etapaLead = trim((string) ($metaLead['etapa_rotulo'] ?? $metaLead['status_documento'] ?? ''));
-        if ($etapaLead === '' && ! empty($metaLead['etapa'])) {
-            $et = (string) $metaLead['etapa'];
-            $etapaLead = match ($et) {
-                'separacao' => 'Separação',
-                'aceite' => 'Aceite',
-                'entrega' => 'Entrega',
-                'conferencia' => 'Conferência',
-                default => ucfirst($et),
-            };
-        }
-    @endphp
     Pedido #{{ $pedido['id'] }}
     @if($etapaLead !== '')
         · Status: <strong>{{ $etapaLead }}</strong>
@@ -29,8 +37,10 @@
 @section('acoes-topo')
     <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos') }}" title="Pedidos" aria-label="Pedidos"><i aria-hidden="true" class="fa fa-arrow-left"></i></a>
     @if(!empty($pedido['libresign_uuid']))
-        <a class="botao icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/ver') }}" target="_blank" title="Ver PDF" aria-label="Ver PDF"><i aria-hidden="true" class="fa fa-eye"></i></a>
-        <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/baixar') }}" title="Baixar" aria-label="Baixar"><i aria-hidden="true" class="fa fa-download"></i></a>
+        <a class="botao icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/ver') }}" target="_blank" title="Pré-visualizar" aria-label="Pré-visualizar"><i aria-hidden="true" class="fa fa-eye"></i></a>
+        @if(! $emEmissao)
+            <a class="botao claro icone" href="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/baixar') }}" title="Baixar PDF oficial" aria-label="Baixar"><i aria-hidden="true" class="fa fa-download"></i></a>
+        @endif
     @endif
     <form method="post" action="{{ url('/assinatura-digital/pedidos/'.$pedido['id'].'/sincronizar') }}" style="display:inline">
         @csrf
@@ -39,6 +49,12 @@
 @endsection
 
 @section('conteudo')
+@if($emEmissao)
+<div class="bloco" style="border-left:4px solid #b45309;background:#fffbeb;margin-bottom:14px">
+    <h2 style="margin-top:0"><i class="fa fa-hourglass-half"></i> Documento em emissão</h2>
+    <p style="margin:0">Este PDF ainda não é o documento oficial. Ele só fica disponível para download depois que todas as assinaturas forem concluídas. Os signatários devem confirmar em <a href="{{ url('/assinatura-digital/pendencias') }}">Pendências</a>.</p>
+</div>
+@endif
 <div class="grade-2">
     <div class="bloco">
         <h2><i class="fa fa-cloud"></i> LibreSign</h2>

@@ -190,8 +190,18 @@ final class AssinaturaController extends Controller
         ]);
     }
 
-    public function baixar(int $id): StreamedResponse|Response
+    public function baixar(int $id): StreamedResponse|Response|RedirectResponse
     {
+        $pedido = $this->pedidos->obter($id);
+        abort_if($pedido === [], 404);
+
+        $status = mb_strtolower(trim((string) ($pedido['status'] ?? '')));
+        if ($status !== 'assinado') {
+            return redirect()
+                ->route('assinatura.pedidos.show', $id)
+                ->with('erro', 'Documento ainda em emissão. O download oficial só é liberado após todas as assinaturas.');
+        }
+
         $bin = $this->pedidos->baixarPdfAssinado($id);
 
         return response($bin, 200, [
