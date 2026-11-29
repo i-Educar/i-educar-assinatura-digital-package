@@ -6,6 +6,7 @@ use iEducar\Packages\BuritiAssinaturaDigital\Services\ConfigAssinatura;
 use iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignClient;
 use iEducar\Packages\BuritiAssinaturaDigital\Services\PedidoAssinaturaService;
 use iEducar\Packages\BuritiAssinaturaDigital\Services\PendenciasAssinaturaService;
+use iEducar\Packages\BuritiAssinaturaDigital\Support\PedidoAcesso;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -26,9 +27,9 @@ final class AssinaturaController extends Controller
 
     public function painel(): View
     {
-        $pedidos = $this->pedidos->listar(10);
-        $cfg = ConfigAssinatura::estadoAtual();
         $user = Auth::user();
+        $pedidos = $this->pedidos->listarVisiveis($user, 10);
+        $cfg = ConfigAssinatura::estadoAtual();
         $meusAssinados = $user !== null
             ? $this->pendencias->listarAssinadosParaUsuario($user, 80, [
                 'filtro' => 'destaque',
@@ -118,14 +119,13 @@ final class AssinaturaController extends Controller
         }
 
         return view('assinatura::pedidos.index', [
-            'pedidos' => $this->pedidos->listar(100),
+            'pedidos' => $this->pedidos->listarVisiveis(Auth::user(), 100),
         ]);
     }
 
     public function show(int $id): View
     {
-        $pedido = $this->pedidos->obter($id);
-        abort_if($pedido === [], 404);
+        $pedido = $this->exigirAcessoPedido($id);
 
         // Pedidos de módulos (não-CLI): sincroniza status real ao abrir o detalhe.
         $uuid = (string) ($pedido['libresign_uuid'] ?? '');
@@ -147,8 +147,7 @@ final class AssinaturaController extends Controller
 
     public function ver(int $id): View
     {
-        $pedido = $this->pedidos->obter($id);
-        abort_if($pedido === [], 404);
+        $pedido = $this->exigirAcessoPedido($id);
 
         $uuid = (string) ($pedido['libresign_uuid'] ?? '');
         $status = (string) ($pedido['status'] ?? '');
@@ -180,6 +179,7 @@ final class AssinaturaController extends Controller
 
     public function pdf(int $id): StreamedResponse|Response
     {
+        $this->exigirAcessoPedido($id);
         $bin = $this->pedidos->baixarPdfAssinado($id);
 
         return response($bin, 200, [
@@ -192,8 +192,7 @@ final class AssinaturaController extends Controller
 
     public function baixar(int $id): StreamedResponse|Response|RedirectResponse
     {
-        $pedido = $this->pedidos->obter($id);
-        abort_if($pedido === [], 404);
+        $pedido = $this->exigirAcessoPedido($id);
 
         $status = mb_strtolower(trim((string) ($pedido['status'] ?? '')));
         if ($status !== 'assinado') {
@@ -214,8 +213,7 @@ final class AssinaturaController extends Controller
 
     public function sincronizar(int $id)
     {
-        $pedido = $this->pedidos->obter($id);
-        abort_if($pedido === [], 404);
+        $pedido = $this->exigirAcessoPedido($id);
         $uuid = (string) ($pedido['libresign_uuid'] ?? '');
         abort_if($uuid === '', 422, 'Pedido sem UUID LibreSign.');
 
@@ -224,6 +222,16 @@ final class AssinaturaController extends Controller
         return redirect()
             ->route('assinatura.pedidos.show', $id)
             ->with('ok', 'Status sincronizado com o LibreSign.');
+    }
+
+    /** @return array<string,mixed> */
+    private function exigirAcessoPedido(int $id): array
+    {
+        $pedido = $this->pedidos->obter($id);
+        abort_if($pedido === [], 404);
+        abort_unless(PedidoAcesso::podeVer(Auth::user(), $pedido), 403, 'Sem permissão para este pedido de assinatura.');
+
+        return $pedido;
     }
 
     public function pendencias(): View

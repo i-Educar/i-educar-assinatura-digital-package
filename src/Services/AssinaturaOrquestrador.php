@@ -3,6 +3,7 @@
 namespace iEducar\Packages\BuritiAssinaturaDigital\Services;
 
 use iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignClient;
+use iEducar\Packages\BuritiAssinaturaDigital\Support\SignatarioSanitizer;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -45,7 +46,7 @@ final class AssinaturaOrquestrador
         array $signers,
         array $meta = [],
         string $fileName = 'documento.pdf',
-        bool $registrarValidacaoImediata = true,
+        bool $registrarValidacaoImediata = false,
     ): array {
         if (! $this->disponivel()) {
             throw new RuntimeException('Assinatura digital / LibreSign não configurado.');
@@ -91,7 +92,7 @@ final class AssinaturaOrquestrador
             'status_libresign' => $created['status'],
             'libresign_file_id' => (string) ($created['id'] ?? ''),
             'libresign_uuid' => $created['uuid'] !== '' ? $created['uuid'] : null,
-            'signatarios' => json_encode($normalizados, JSON_UNESCAPED_UNICODE),
+            'signatarios' => json_encode(SignatarioSanitizer::semSenhas($normalizados), JSON_UNESCAPED_UNICODE),
             'meta' => json_encode(array_merge(['somente_libresign' => true], $meta), JSON_UNESCAPED_UNICODE),
             'solicitante_id' => Auth::id(),
             'created_at' => now(),
@@ -111,6 +112,8 @@ final class AssinaturaOrquestrador
         $url = trim((string) ($meta['url_validacao_exportacao'] ?? ''));
         $pub = app(ValidacaoPublicaService::class);
 
+        // Código da exportação pode existir cedo (rastreio), mas o veredicto público
+        // só trata como oficial após status=assinado (ValidacaoPublicaService).
         if ($codigo !== '' || $url !== '') {
             if ($codigo !== '') {
                 $url = $pub->urlPublica($codigo);
@@ -152,15 +155,17 @@ final class AssinaturaOrquestrador
                 'user_id' => $s['user_id'] ?? null,
                 'status' => 'Aguardando assinatura digital',
             ];
+            // Códigos públicos por signatário só na emissão imediata legada;
+            // no fluxo de fila, o registro oficial ocorre ao concluir (status=assinado).
             $codigoSigner = trim((string) ($s['codigo_validacao'] ?? ''));
-            if ($codigoSigner === '') {
+            if ($codigoSigner === '' && $registrarValidacaoImediata) {
                 $regSigner = $this->validacao->registrar([
                     'id' => $pedidoId,
                     'titulo' => $titulo.' — '.(string) ($base['cargo'] !== '' ? $base['cargo'] : $base['nome']),
                     'cenario' => $cenario,
                     'libresign_uuid' => $created['uuid'] ?? '',
                     'libresign_file_id' => (string) ($created['id'] ?? ''),
-                    'signatarios' => [$s],
+                    'signatarios' => [SignatarioSanitizer::semSenhas([$s])[0] ?? $s],
                 ]);
                 if ($regSigner !== null) {
                     $codigoSigner = $regSigner['codigo'];
@@ -388,14 +393,15 @@ final class AssinaturaOrquestrador
         }
 
         // Não força assinatura imediata: solicitar() decide pela fila de usuários.
+        // Validação pública oficial só após conclusão (registrarValidacaoImediata=false).
         try {
-            return $this->solicitar($titulo, $pdfBinary, $signers, $meta, $fileName, true);
+            return $this->solicitar($titulo, $pdfBinary, $signers, $meta, $fileName, false);
         } catch (Throwable $e) {
             // Se a conta = login do portal não existir no Nextcloud, tenta de novo só com fallbacks de cargo/default.
             $fallback = $this->mapearSomenteFallback($assinaturas);
             if ($fallback !== [] && $fallback !== $signers) {
                 try {
-                    return $this->solicitar($titulo, $pdfBinary, $fallback, $meta, $fileName, true);
+                    return $this->solicitar($titulo, $pdfBinary, $fallback, $meta, $fileName, false);
                 } catch (Throwable $e2) {
                     report($e2);
 
@@ -793,7 +799,7 @@ final class AssinaturaOrquestrador
             'status_libresign' => $ultimoStatus,
             'libresign_file_id' => $ultimoFileId,
             'libresign_uuid' => $ultimoUuid !== '' ? $ultimoUuid : null,
-            'signatarios' => json_encode($normalizados, JSON_UNESCAPED_UNICODE),
+            'signatarios' => json_encode(SignatarioSanitizer::semSenhas($normalizados), JSON_UNESCAPED_UNICODE),
             'meta' => json_encode(array_merge([
                 'somente_libresign' => true,
                 'libresign_trilha' => $trilha,
@@ -864,14 +870,14 @@ final class AssinaturaOrquestrador
                 $base['quando'] = now()->toDateTimeString();
             }
             $codigoSigner = trim((string) ($s['codigo_validacao'] ?? ''));
-            if ($codigoSigner === '') {
+            if ($codigoSigner === '' && $registrarValidacaoImediata) {
                 $regSigner = $this->validacao->registrar([
                     'id' => $pedidoId,
                     'titulo' => $titulo.' — '.(string) ($base['cargo'] !== '' ? $base['cargo'] : $base['nome']),
                     'cenario' => $cenario,
                     'libresign_uuid' => is_array($itemTrilha) ? ($itemTrilha['uuid'] ?? '') : $ultimoUuid,
                     'libresign_file_id' => is_array($itemTrilha) ? ($itemTrilha['file_id'] ?? '') : $ultimoFileId,
-                    'signatarios' => [$s],
+                    'signatarios' => [SignatarioSanitizer::semSenhas([$s])[0] ?? $s],
                 ]);
                 if ($regSigner !== null) {
                     $codigoSigner = $regSigner['codigo'];

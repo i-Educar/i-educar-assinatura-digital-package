@@ -3,6 +3,9 @@
 namespace iEducar\Packages\BuritiAssinaturaDigital\Services;
 
 use iEducar\Packages\BuritiAssinaturaDigital\Services\LibreSign\LibreSignClient;
+use iEducar\Packages\BuritiAssinaturaDigital\Support\PedidoAcesso;
+use iEducar\Packages\BuritiAssinaturaDigital\Support\SignatarioSanitizer;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -51,7 +54,8 @@ final class PedidoAssinaturaService
             'status_libresign' => $created['status'],
             'libresign_file_id' => (string) ($created['id'] ?? ''),
             'libresign_uuid' => $created['uuid'] !== '' ? $created['uuid'] : null,
-            'signatarios' => json_encode($signers, JSON_UNESCAPED_UNICODE),
+            // Senhas ficam só em memória para assinarAgora — nunca no JSON persistido.
+            'signatarios' => json_encode(SignatarioSanitizer::semSenhas($signers), JSON_UNESCAPED_UNICODE),
             'meta' => json_encode(['somente_libresign' => true], JSON_UNESCAPED_UNICODE),
             'solicitante_id' => Auth::id(),
             'created_at' => now(),
@@ -628,12 +632,95 @@ final class PedidoAssinaturaService
             ->all();
     }
 
+    /**
+     * Lista pedidos visíveis ao usuário (admin = todos; demais = solicitante ∪ signatário).
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function listarVisiveis(?Authenticatable $user, int $limit = 50): array
+    {
+        if ($user === null) {
+            return [];
+        }
+        if (PedidoAcesso::ehAdmin($user)) {
+            return $this->listar($limit);
+        }
+
+        $candidatos = DB::table('assinatura_digital.pedido')
+            ->orderByDesc('id')
+            ->limit(max(100, $limit * 8))
+            ->get();
+
+        $out = [];
+        foreach ($candidatos as $row) {
+            $pedido = $this->hydrate((array) $row);
+            if (! PedidoAcesso::podeVer($user, $pedido)) {
+                continue;
+            }
+            $out[] = $pedido;
+            if (count($out) >= $limit) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
     /** @return array<string,mixed> */
     public function obter(int $id): array
     {
         $row = DB::table('assinatura_digital.pedido')->where('id', $id)->first();
 
         return $row ? $this->hydrate((array) $row) : [];
+    }
+
+    /**
+     * Remove senhas eventualmente gravadas em pedidos antigos (idempotente).
+     *
+     * @return array{pedidos:int,alterados:int}
+     */
+    public function sanitizarSenhasPersistidas(int $limit = 500): array
+    {
+        $rows = DB::table('assinatura_digital.pedido')
+            ->orderByDesc('id')
+            ->limit(max(1, $limit))
+            ->get(['id', 'signatarios', 'meta']);
+
+        $alterados = 0;
+        foreach ($rows as $row) {
+            $signatarios = json_decode((string) ($row->signatarios ?? '[]'), true);
+            $meta = json_decode((string) ($row->meta ?? '{}'), true);
+            if (! is_array($signatarios)) {
+                $signatarios = [];
+            }
+            if (! is_array($meta)) {
+                $meta = [];
+            }
+
+            $limpoSign = SignatarioSanitizer::semSenhas($signatarios);
+            $limpoMeta = $meta;
+            if (isset($limpoMeta['assinaturas_visuais']) && is_array($limpoMeta['assinaturas_visuais'])) {
+                $limpoMeta['assinaturas_visuais'] = SignatarioSanitizer::semSenhas($limpoMeta['assinaturas_visuais']);
+            }
+            if (isset($limpoMeta['signers']) && is_array($limpoMeta['signers'])) {
+                $limpoMeta['signers'] = SignatarioSanitizer::semSenhas($limpoMeta['signers']);
+            }
+
+            $antes = json_encode(['s' => $signatarios, 'm' => $meta], JSON_UNESCAPED_UNICODE);
+            $depois = json_encode(['s' => $limpoSign, 'm' => $limpoMeta], JSON_UNESCAPED_UNICODE);
+            if ($antes === $depois) {
+                continue;
+            }
+
+            DB::table('assinatura_digital.pedido')->where('id', (int) $row->id)->update([
+                'signatarios' => json_encode($limpoSign, JSON_UNESCAPED_UNICODE),
+                'meta' => json_encode($limpoMeta, JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+            $alterados++;
+        }
+
+        return ['pedidos' => count($rows), 'alterados' => $alterados];
     }
 
     public function pdfDemo(string $titulo): string
@@ -766,6 +853,6 @@ final class PedidoAssinaturaService
             }
         }
 
-        return $row;
+        return SignatarioSanitizer::pedidoSemSenhas($row);
     }
 }

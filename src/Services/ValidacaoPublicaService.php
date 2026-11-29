@@ -336,8 +336,9 @@ final class ValidacaoPublicaService
             ),
             in_array($status, ['aguardando', 'rascunho', ''], true) => $this->veredicto(
                 'warn',
-                'Documento válido — aguardando etapas',
-                'O documento foi emitido e o código é autêntico, mas nenhuma etapa de assinatura foi concluída ainda.'
+                'Documento em emissão — ainda não oficial',
+                'O código corresponde a um documento em emissão. Nenhuma etapa de assinatura foi concluída ainda; '
+                    .'não utilize este PDF como documento oficial.'
                     .$faltantesTxt,
             ),
             default => $this->veredicto(

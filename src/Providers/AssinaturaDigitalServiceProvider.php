@@ -3,6 +3,7 @@
 namespace iEducar\Packages\BuritiAssinaturaDigital\Providers;
 
 use iEducar\Packages\BuritiAssinaturaDigital\Console\AssinaturaRepararPendentesCommand;
+use iEducar\Packages\BuritiAssinaturaDigital\Console\AssinaturaSanitizarSenhasCommand;
 use iEducar\Packages\BuritiAssinaturaDigital\Console\AssinaturaTesteCommand;
 use iEducar\Packages\BuritiAssinaturaDigital\Http\Middleware\EnsureAssinaturaAdministrador;
 use iEducar\Packages\BuritiAssinaturaDigital\Services\AssinaturaOrquestrador;
@@ -64,6 +65,7 @@ class AssinaturaDigitalServiceProvider extends ServiceProvider
         $this->commands([
             AssinaturaTesteCommand::class,
             AssinaturaRepararPendentesCommand::class,
+            AssinaturaSanitizarSenhasCommand::class,
         ]);
 
         if ($this->app->runningInConsole()) {

@@ -65,15 +65,18 @@
     </div>
     <div class="bloco">
         <h2><i class="fa fa-qrcode"></i> Validação pública</h2>
-        @if(!empty($pedido['codigo_validacao']))
+        @php $pedidoAssinado = mb_strtolower(trim((string) ($pedido['status'] ?? ''))) === 'assinado'; @endphp
+        @if($pedidoAssinado && !empty($pedido['codigo_validacao']))
             <p>Código: <strong>{{ $pedido['codigo_validacao'] }}</strong></p>
             <p>
                 <a class="botao sm claro" href="{{ $pedido['url_validacao'] ?? url('/assinatura-digital/verificar/'.$pedido['codigo_validacao']) }}" target="_blank">
                     <i class="fa fa-external-link"></i> Conferir autenticidade
                 </a>
             </p>
+        @elseif(!empty($pedido['codigo_validacao']))
+            <p class="texto-suave">Código de rastreio reservado. A autenticidade oficial só vale após todas as assinaturas.</p>
         @else
-            <p class="texto-suave">Disponível quando o fluxo estiver totalmente assinado ou registrado na emissão.</p>
+            <p class="texto-suave">Disponível quando o documento estiver totalmente assinado.</p>
         @endif
     </div>
 </div>

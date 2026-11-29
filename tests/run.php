@@ -21,8 +21,10 @@ $assert = static function (bool $cond, string $msg) use (&$ok, &$falhas): void {
 };
 
 require dirname(__DIR__).'/src/Support/BlocoAssinatura.php';
+require dirname(__DIR__).'/src/Support/SignatarioSanitizer.php';
 
 use iEducar\Packages\BuritiAssinaturaDigital\Support\BlocoAssinatura;
+use iEducar\Packages\BuritiAssinaturaDigital\Support\SignatarioSanitizer;
 
 $html = BlocoAssinatura::gradeHtml([
     ['nome' => 'Ana', 'cargo' => 'Responsável técnico', 'codigo_validacao' => 'AAA111', 'url_validacao' => 'https://ls/validation/u1'],
@@ -52,6 +54,19 @@ $b64 = dirname(__DIR__).'/resources/pdf/demo-assinatura.pdf.b64';
 $assert(is_file($b64), 'PDF demo b64 presente');
 $bin = base64_decode((string) file_get_contents($b64), true);
 $assert(is_string($bin) && str_starts_with($bin, '%PDF'), 'PDF demo válido');
+
+$limpo = SignatarioSanitizer::semSenhas([
+    ['account' => 'a1', 'password' => 'segredo', 'displayName' => 'A'],
+    ['account' => 'a2', 'senha' => 'x', 'nome' => 'B'],
+]);
+$assert(! isset($limpo[0]['password']) && ($limpo[0]['account'] ?? '') === 'a1', 'sanitizer remove password');
+$assert(! isset($limpo[1]['senha']) && ($limpo[1]['account'] ?? '') === 'a2', 'sanitizer remove senha');
+$pedidoLimpo = SignatarioSanitizer::pedidoSemSenhas([
+    'signatarios' => [['account' => 'x', 'password' => 'p']],
+    'meta' => ['assinaturas_visuais' => [['login' => 'y', 'password' => 'q']]],
+]);
+$assert(! isset($pedidoLimpo['signatarios'][0]['password']), 'pedidoSemSenhas limpa signatarios');
+$assert(! isset($pedidoLimpo['meta']['assinaturas_visuais'][0]['password']), 'pedidoSemSenhas limpa meta');
 
 echo "\nResultado: {$ok} ok, {$falhas} falhas\n";
 exit($falhas > 0 ? 1 : 0);
